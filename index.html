@@ -1,0 +1,1650 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>工作員觀察量表｜問卷與 Google Sheets 同步後台</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts Noto Sans TC & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans TC', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* 自訂列印樣式 */
+        @media print {
+            body {
+                background-color: white !important;
+                color: black !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .card-shadow {
+                box-shadow: none !important;
+                border: 1px solid #d1d5db !important;
+            }
+            textarea, input {
+                border: none !important;
+                border-bottom: 1px solid #9ca3af !important;
+                background: transparent !important;
+                resize: none !important;
+            }
+        }
+        /* 試算表凍結首欄與表頭優化 */
+        .spreadsheet-container::-webkit-scrollbar {
+            height: 10px;
+            width: 10px;
+        }
+        .spreadsheet-container::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 6px;
+        }
+        .spreadsheet-container::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 6px;
+        }
+        .spreadsheet-container::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        .sticky-col-1 {
+            position: sticky;
+            left: 0;
+            z-index: 15;
+        }
+        .sticky-col-2 {
+            position: sticky;
+            left: 96px;
+            z-index: 15;
+        }
+        thead .sticky-col-1,
+        thead .sticky-col-2 {
+            z-index: 25;
+        }
+    </style>
+</head>
+<body class="bg-slate-100/80 text-slate-800 pb-28 md:pb-16">
+
+    <!-- 頂部導覽列與分頁切換 -->
+    <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs no-print">
+        <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <!-- 品牌標題與 Google Sheets 同步狀態 -->
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center font-bold text-lg shadow-xs shrink-0">
+                        觀
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">工作員觀察量表</h1>
+                            <span id="editingBadge" class="hidden px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-xs font-bold">編輯模式</span>
+                        </div>
+                        <p id="syncStatusText" class="text-[11px] sm:text-xs text-slate-500 font-medium flex items-center gap-1.5 mt-0.5">
+                            <span id="syncDot" class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
+                            <span id="syncLabel">正在連線至 Google Sheets...</span>
+                        </p>
+                    </div>
+                </div>
+
+                <!-- 手機版雲端設定快捷鈕 -->
+                <button type="button" onclick="openCloudSettingsModal()" class="lg:hidden px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1">
+                    <span>☁️ 雲端設定</span>
+                </button>
+            </div>
+
+            <!-- 右側導覽切換與雲端設定 -->
+            <div class="flex items-center justify-between sm:justify-end gap-2">
+                <nav class="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 flex-1 sm:flex-none">
+                    <button type="button" id="tabFormBtn" onclick="switchTab('form')"
+                        class="flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all bg-white text-teal-800 shadow-xs">
+                        <span>📝 填寫觀察量表</span>
+                    </button>
+                    <button type="button" id="tabBackendBtn" onclick="switchTab('backend')"
+                        class="flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-all text-slate-600 hover:text-slate-900">
+                        <span>📊 後台紀錄總表</span>
+                        <span id="totalRecordsBadge" class="px-2 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800">0</span>
+                    </button>
+                </nav>
+
+                <button type="button" onclick="openCloudSettingsModal()" class="hidden lg:flex px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold items-center gap-1.5 transition shadow-2xs">
+                    <span>☁️ 雲端設定</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ========================================================= -->
+    <!-- 分頁一：📝 填寫觀察量表前台                                -->
+    <!-- ========================================================= -->
+    <main id="viewForm" class="max-w-4xl mx-auto px-4 pt-5 space-y-5">
+
+        <!-- 編輯模式提示橫幅 -->
+        <div id="editModeBanner" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2 text-sm text-amber-900">
+                <span class="font-bold">正在修改既有紀錄：</span>
+                <span id="editModeTargetText">義工資料</span>
+            </div>
+            <button type="button" onclick="cancelEditMode()" class="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100 transition shrink-0">
+                取消編輯（改為新增）
+            </button>
+        </div>
+
+        <!-- 1. 基本資料卡片 -->
+        <section class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 card-shadow">
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                <!-- 義工姓名 -->
+                <div class="sm:col-span-5">
+                    <label for="volunteerName" class="block text-sm font-semibold text-slate-700 mb-1.5">
+                        義工姓名 <span class="text-rose-500">*</span>
+                    </label>
+                    <input type="text" id="volunteerName" placeholder="請輸入義工姓名" 
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-base transition bg-slate-50/50 focus:bg-white">
+                </div>
+
+                <!-- 實習次數 -->
+                <div class="sm:col-span-3">
+                    <label for="sessionNumber" class="block text-sm font-semibold text-slate-700 mb-1.5">實習次數</label>
+                    <div class="relative flex items-center">
+                        <span class="absolute left-3.5 text-slate-500 font-medium select-none">第</span>
+                        <input type="number" id="sessionNumber" min="1" inputmode="numeric" placeholder="1" 
+                            class="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-base text-center font-semibold transition bg-slate-50/50 focus:bg-white">
+                        <span class="absolute right-3.5 text-slate-500 font-medium select-none">次</span>
+                    </div>
+                </div>
+
+                <!-- 日期 -->
+                <div class="sm:col-span-4">
+                    <label for="observationDate" class="block text-sm font-semibold text-slate-700 mb-1.5">日期</label>
+                    <input type="date" id="observationDate" 
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-base transition bg-slate-50/50 focus:bg-white">
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. 填寫說明 & 評分標準說明 -->
+        <section class="bg-white rounded-2xl border border-slate-200 overflow-hidden card-shadow">
+            <button type="button" onclick="toggleGuide()" class="w-full px-4 sm:px-6 py-3.5 flex items-center justify-between text-left bg-slate-50/80 hover:bg-slate-100/80 transition no-print">
+                <div class="flex items-center gap-2">
+                    <svg class="w-5 h-5 text-teal-700 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    <span class="font-bold text-slate-800 text-sm sm:text-base">填寫說明與評分標準對照表</span>
+                </div>
+                <span id="guideToggleText" class="text-xs font-medium text-teal-700 flex items-center gap-1">
+                    收起
+                    <svg class="w-4 h-4 transform rotate-180 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                </span>
+            </button>
+
+            <div id="guideContent" class="p-4 sm:p-6 border-t border-slate-200 space-y-4">
+                <div class="bg-amber-50/80 border border-amber-200/80 rounded-xl p-3.5 text-sm text-slate-700 leading-relaxed">
+                    <span class="font-bold text-amber-900">填寫說明：</span>
+                    請根據義工於本次實習中的實際表現評分，並在下方「工作員綜合記錄」註明相關題號、具體行為、情境及所獲支援。未有觀察機會的項目請填「N/A」，不要評為低分。
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-sm">
+                    <div class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <span class="w-7 h-7 rounded-lg bg-rose-100 text-rose-800 font-bold flex items-center justify-center shrink-0 text-xs">1</span>
+                        <span class="text-slate-700 leading-snug pt-0.5">在有機會表現的情況下，仍未能做到</span>
+                    </div>
+                    <div class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <span class="w-7 h-7 rounded-lg bg-orange-100 text-orange-800 font-bold flex items-center justify-center shrink-0 text-xs">2</span>
+                        <span class="text-slate-700 leading-snug pt-0.5">需要較多提示或協助才能做到</span>
+                    </div>
+                    <div class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-800 font-bold flex items-center justify-center shrink-0 text-xs">3</span>
+                        <span class="text-slate-700 leading-snug pt-0.5">需要部分提示或協助才能做到</span>
+                    </div>
+                    <div class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <span class="w-7 h-7 rounded-lg bg-teal-100 text-teal-800 font-bold flex items-center justify-center shrink-0 text-xs">4</span>
+                        <span class="text-slate-700 leading-snug pt-0.5">大致能自行做到，只需少量提示</span>
+                    </div>
+                    <div class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <span class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center shrink-0 text-xs">5</span>
+                        <span class="text-slate-700 leading-snug pt-0.5">能自行及適切地做到</span>
+                    </div>
+                    <div class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <span class="w-7 h-7 rounded-lg bg-slate-200 text-slate-700 font-bold flex items-center justify-center shrink-0 text-xs">N/A</span>
+                        <span class="text-slate-700 leading-snug pt-0.5">未有觀察機會／不適用</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. 即時統計摘要條 -->
+        <section class="bg-white rounded-2xl p-4 border border-slate-200 card-shadow flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+                <h2 class="text-base sm:text-lg font-bold text-slate-900">觀察項目</h2>
+                <span class="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">共 10 項</span>
+            </div>
+
+            <div class="flex items-center gap-3 sm:gap-5 text-sm">
+                <div class="flex items-center gap-1.5">
+                    <span class="text-slate-500">已評分：</span>
+                    <span id="ratedProgress" class="font-bold text-slate-800">0 / 10</span>
+                </div>
+                <div class="h-4 w-px bg-slate-200"></div>
+                <div class="flex items-center gap-1.5">
+                    <span class="text-slate-500">N/A：</span>
+                    <span id="naCount" class="font-bold text-slate-600">0</span>
+                </div>
+                <div class="h-4 w-px bg-slate-200"></div>
+                <div class="flex items-center gap-1.5 bg-teal-50 px-3 py-1 rounded-xl border border-teal-200/70">
+                    <span class="text-teal-800 font-medium">平均分：</span>
+                    <span id="averageScore" class="font-bold text-teal-900 text-base">--</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. 觀察項目清單 (1-4 暖棕調 / 5-10 鼠尾草綠調) -->
+        <section id="itemsContainer" class="space-y-3">
+            <!-- 由 JavaScript 動態渲染 -->
+        </section>
+
+        <!-- 5. 工作員綜合記錄 -->
+        <section class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 card-shadow space-y-5">
+            <div class="border-b border-slate-100 pb-3 flex items-center justify-between">
+                <h2 class="text-base sm:text-lg font-bold text-slate-900">工作員綜合記錄</h2>
+                <span class="text-xs text-slate-500">可註明題號（如 #3, #7）及具體情境</span>
+            </div>
+
+            <div>
+                <label for="recordStrengths" class="block text-sm font-bold text-slate-800 mb-2">
+                    已觀察到的強項及有效做法：
+                </label>
+                <textarea id="recordStrengths" rows="3" placeholder="例如：#5 講解遊戲規則時語速適中且善用示範，長者很快掌握玩法..."
+                    class="w-full p-3.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-base leading-relaxed transition bg-slate-50/50 focus:bg-white"></textarea>
+            </div>
+
+            <div>
+                <label for="recordDifficulties" class="block text-sm font-bold text-slate-800 mb-2">
+                    需要跟進的困難及支援：
+                </label>
+                <textarea id="recordDifficulties" rows="3" placeholder="例如：#8 面對較沉默的長者時略顯猶豫，經工作員提示後嘗試以開放式問題邀請..."
+                    class="w-full p-3.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-base leading-relaxed transition bg-slate-50/50 focus:bg-white"></textarea>
+            </div>
+
+            <div>
+                <label for="recordTrainingFocus" class="block text-sm font-bold text-slate-800 mb-2">
+                    可帶回回流培訓討論或練習的重點：
+                </label>
+                <textarea id="recordTrainingFocus" rows="3" placeholder="例如：練習如何在不同能力的長者之間平衡活動節奏與個別回應..."
+                    class="w-full p-3.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-base leading-relaxed transition bg-slate-50/50 focus:bg-white"></textarea>
+            </div>
+        </section>
+
+        <!-- 6. 底部提交與操作按鈕區 -->
+        <section class="no-print pt-2">
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 card-shadow flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="confirmReset()" class="flex-1 sm:flex-none px-4 py-3 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 active:bg-rose-100 font-medium text-sm flex items-center justify-center gap-1.5 transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                        清空重填
+                    </button>
+                    <button type="button" onclick="window.print()" class="flex-1 sm:flex-none px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium text-sm flex items-center justify-center gap-1.5 transition">
+                        <span>🖨️ 列印 / PDF</span>
+                    </button>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-2.5">
+                    <button type="button" onclick="openExportTextModal()" class="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-800 font-semibold text-sm flex items-center justify-center gap-2 transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
+                        複製純文字報告
+                    </button>
+                    <button type="button" id="submitRecordBtn" onclick="submitObservationRecord()" class="px-6 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 active:bg-teal-900 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm transition">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        <span id="submitBtnLabel">儲存並同步至 Google Sheets</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- ========================================================= -->
+    <!-- 分頁二：📊 後台紀錄總表（試算表檢視）                      -->
+    <!-- ========================================================= -->
+    <main id="viewBackend" class="hidden max-w-7xl mx-auto px-3 sm:px-6 pt-5 space-y-5">
+
+        <!-- 1. 後台整體統計摘要卡片 -->
+        <section class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 card-shadow flex items-center justify-between">
+                <div>
+                    <p class="text-xs sm:text-sm font-medium text-slate-500">累計觀察評估次數</p>
+                    <p id="statTotalCount" class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">0 <span class="text-sm font-normal text-slate-500">筆</span></p>
+                </div>
+                <div class="w-11 h-11 rounded-2xl bg-teal-50 text-teal-700 flex items-center justify-center">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 card-shadow flex items-center justify-between">
+                <div>
+                    <p class="text-xs sm:text-sm font-medium text-slate-500">已評估義工人數</p>
+                    <p id="statUniqueVolunteers" class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">0 <span class="text-sm font-normal text-slate-500">位</span></p>
+                </div>
+                <div class="w-11 h-11 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 card-shadow flex items-center justify-between">
+                <div>
+                    <p class="text-xs sm:text-sm font-medium text-slate-500">篩選範圍整體平均分</p>
+                    <p id="statOverallAvg" class="text-2xl sm:text-3xl font-bold text-teal-800 mt-1">-- <span class="text-sm font-normal text-slate-500">/ 5.00</span></p>
+                </div>
+                <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"></path></svg>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. 篩選、搜尋與同步匯出工具列 -->
+        <section class="bg-white rounded-2xl p-4 border border-slate-200 card-shadow flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <!-- 左側篩選器 -->
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
+                <div class="relative flex-1 max-w-xs">
+                    <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                    <input type="text" id="filterNameInput" oninput="renderBackendTable()" placeholder="搜尋義工姓名..."
+                        class="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-sm bg-slate-50/60 focus:bg-white">
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <select id="filterSessionSelect" onchange="renderBackendTable()"
+                        class="px-3.5 py-2 rounded-xl border border-slate-300 focus:border-teal-600 outline-none text-sm bg-slate-50/60 focus:bg-white font-medium text-slate-700">
+                        <option value="">全部實習次數</option>
+                    </select>
+
+                    <button type="button" onclick="clearBackendFilters()" class="px-3 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 border border-slate-200 transition">
+                        重設篩選
+                    </button>
+                </div>
+            </div>
+
+            <!-- 右側雲端同步與匯出按鈕 -->
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="refreshCloudBtn" onclick="syncFromGoogleSheets(true)" class="px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
+                    <span>🔄 重新整理同步</span>
+                </button>
+                <button type="button" onclick="exportToCSV()" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs transition">
+                    <span>📥 匯出 CSV（Excel / Sheets）</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- 3. 試算表式資料總表 (Spreadsheet View) -->
+        <section class="bg-white rounded-2xl border border-slate-200 card-shadow overflow-hidden">
+            <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <div class="flex items-center gap-2">
+                    <span class="font-bold text-slate-800 text-sm">觀察紀錄試算表（Google Sheets 同步檢視）</span>
+                    <span id="filteredCountLabel" class="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 font-medium">顯示 0 筆</span>
+                </div>
+                <span class="text-slate-500">💡 提示：左右滑動表格可檢視全部 10 題得分與文字評語，點擊任意列可開啟完整詳情卡</span>
+            </div>
+
+            <!-- 橫向可捲動試算表容器 -->
+            <div class="spreadsheet-container overflow-x-auto max-h-[65vh]">
+                <table class="w-full border-collapse text-left text-sm whitespace-nowrap">
+                    <thead class="bg-slate-100 text-slate-700 sticky top-0 z-20 border-b border-slate-300 shadow-2xs">
+                        <tr>
+                            <th class="sticky-col-1 bg-slate-100 px-3 py-3 font-bold border-r border-slate-200 min-w-[96px]">操作</th>
+                            <th class="sticky-col-2 bg-slate-100 px-3.5 py-3 font-bold border-r border-slate-300 min-w-[115px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">義工姓名</th>
+                            <th class="px-3 py-3 font-bold border-r border-slate-200 text-center">實習次數</th>
+                            <th class="px-3.5 py-3 font-bold border-r border-slate-200">觀察日期</th>
+                            <th class="px-3 py-3 font-bold border-r border-slate-300 text-center bg-teal-50/80 text-teal-900">平均分</th>
+                            <!-- 第 1-4 題（暖棕標頭） -->
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-200 text-center bg-amber-100/70 text-amber-950" title="1. 義工能主動開始自己負責的帶領環節">Q1</th>
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-200 text-center bg-amber-100/70 text-amber-950" title="2. 義工能按活動安排，持續完成自己負責的環節及收結">Q2</th>
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-200 text-center bg-amber-100/70 text-amber-950" title="3. 義工遇到困難時，能嘗試調整做法，或在需要時尋求協助">Q3</th>
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-300 text-center bg-amber-100/70 text-amber-950" title="4. 義工在獲得回饋後，願意再次嘗試相關帶領方法">Q4</th>
+                            <!-- 第 5-10 題（鼠尾草綠標頭） -->
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-200 text-center bg-emerald-100/70 text-emerald-950" title="5. 義工能清晰講解活動流程及指示">Q5</th>
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-200 text-center bg-emerald-100/70 text-emerald-950" title="6. 義工能運用與主題相關、容易理解的提問，引導長者分享">Q6</th>
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-200 text-center bg-emerald-100/70 text-emerald-950" title="7. 義工能聆聽並回應長者的分享，讓對方有表達的空間">Q7</th>
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-200 text-center bg-emerald-100/70 text-emerald-950" title="8. 義工能邀請不同成員參與，同時尊重其不分享的選擇">Q8</th>
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-200 text-center bg-emerald-100/70 text-emerald-950" title="9. 義工能按長者的反應及需要，調整講解方式、活動節奏或參與安排">Q9</th>
+                            <th class="px-2.5 py-3 font-bold border-r border-slate-300 text-center bg-emerald-100/70 text-emerald-950" title="10. 義工能適當地運用培訓所學的技巧">Q10</th>
+                            <!-- 綜合文字紀錄欄位 -->
+                            <th class="px-3.5 py-3 font-bold border-r border-slate-200 min-w-[160px]">Q10 培訓技巧註明</th>
+                            <th class="px-3.5 py-3 font-bold border-r border-slate-200 min-w-[200px]">已觀察到的強項及有效做法</th>
+                            <th class="px-3.5 py-3 font-bold border-r border-slate-200 min-w-[200px]">需要跟進的困難及支援</th>
+                            <th class="px-3.5 py-3 font-bold min-w-[200px]">可帶回回流培訓討論或練習的重點</th>
+                        </tr>
+                    </thead>
+                    <tbody id="spreadsheetBody" class="divide-y divide-slate-200 bg-white">
+                        <!-- 由 JavaScript 動態填入試算表列 -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- 空資料狀態提示 -->
+            <div id="backendEmptyState" class="hidden py-14 px-4 text-center space-y-3">
+                <div class="w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                    <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                </div>
+                <div>
+                    <p class="text-base font-bold text-slate-800">目前尚無觀察紀錄</p>
+                    <p class="text-sm text-slate-500 mt-1">請切換至「📝 填寫觀察量表」新增第一筆評估，系統會自動同步儲存到你的 Google Sheets。</p>
+                </div>
+                <div class="pt-2">
+                    <button type="button" onclick="switchTab('form')" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition">
+                        前往填寫量表
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- 手機/平板底部快速懸浮列（僅在前台填寫模式顯示） -->
+    <div id="mobileBottomBar" class="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-slate-200 p-3 flex items-center justify-between gap-2 md:hidden z-30 no-print shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
+        <div class="text-xs pl-1">
+            <span class="text-slate-500">進度</span>
+            <span id="mobileProgress" class="font-bold text-slate-900 ml-1">0/10</span>
+            <span class="mx-1.5 text-slate-300">|</span>
+            <span class="text-slate-500">均分</span>
+            <span id="mobileAvg" class="font-bold text-teal-700 ml-1">--</span>
+        </div>
+        <button type="button" onclick="submitObservationRecord()" class="px-4 py-2.5 rounded-xl bg-teal-700 active:bg-teal-800 text-white font-bold text-sm flex items-center gap-1.5 shadow-xs">
+            <span>儲存並同步</span>
+        </button>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- 彈窗 1：☁️ 雲端設定（Google Apps Script 網址管理）         -->
+    <!-- ========================================================= -->
+    <div id="cloudSettingsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 no-print">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div class="flex items-center gap-2">
+                    <span class="text-xl">☁️</span>
+                    <h3 class="text-lg font-bold text-slate-900">Google Sheets 雲端連線設定</h3>
+                </div>
+                <button onclick="closeModal('cloudSettingsModal')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+
+            <div class="space-y-3 text-sm">
+                <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs leading-relaxed">
+                    ✅ 本系統已預先綁定你的 Google Apps Script 網路應用程式網址，開啟即自動雙向同步至你的 Google 試算表。
+                </div>
+
+                <div>
+                    <label for="gasUrlInput" class="block font-bold text-slate-700 mb-1.5">Google Apps Script 網頁應用程式網址：</label>
+                    <input type="url" id="gasUrlInput" placeholder="https://script.google.com/macros/s/.../exec"
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-xs font-mono bg-slate-50 focus:bg-white">
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onclick="resetGasUrlToDefault()" class="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition">
+                    恢復預設綁定網址
+                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="closeModal('cloudSettingsModal')" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold transition">
+                        取消
+                    </button>
+                    <button type="button" onclick="saveGasUrlSettings()" class="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-bold transition">
+                        儲存並立即同步
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- 彈窗 2：送出成功後引導對話框                              -->
+    <!-- ========================================================= -->
+    <div id="submitSuccessModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 no-print">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-center">
+            <div class="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+            </div>
+            <div>
+                <h3 class="text-xl font-bold text-slate-900">觀察紀錄已儲存！</h3>
+                <p id="submitSuccessSummary" class="text-sm text-slate-600 mt-1.5">資料已同步至你的 Google Sheets 與後台總表。</p>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <button type="button" onclick="startNextObservation()" class="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-sm transition">
+                    繼續填寫下一位
+                </button>
+                <button type="button" onclick="goToBackendAfterSubmit()" class="flex-1 py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm transition">
+                    前往後台總表查看
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- 彈窗 3：後台單筆詳情檢視卡                                -->
+    <!-- ========================================================= -->
+    <div id="detailModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-5 no-print">
+        <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <div>
+                    <h3 id="detailModalTitle" class="font-bold text-lg text-slate-900">義工觀察詳細報告</h3>
+                    <p id="detailModalMeta" class="text-xs text-slate-500 mt-0.5"></p>
+                </div>
+                <button onclick="closeModal('detailModal')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/70">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+
+            <div id="detailModalBody" class="p-5 overflow-y-auto flex-1 space-y-4 text-sm">
+                <!-- 動態渲染單筆完整報告 -->
+            </div>
+
+            <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <button type="button" id="detailEditBtn" class="px-4 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold text-xs sm:text-sm transition">
+                    ✏️ 載入回前台修改
+                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button" id="detailCopyBtn" class="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-xs sm:text-sm transition">
+                        📋 複製文字報告
+                    </button>
+                    <button type="button" onclick="closeModal('detailModal')" class="px-3.5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-medium text-xs sm:text-sm transition">
+                        關閉
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- 彈窗 4：純文字報告匯出 Modal                               -->
+    <!-- ========================================================= -->
+    <div id="exportModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 no-print">
+        <div class="bg-white rounded-2xl max-w-xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                <h3 class="font-bold text-lg text-slate-900">觀察評估文字報告</h3>
+                <button onclick="closeModal('exportModal')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            <div class="p-5 overflow-y-auto flex-1">
+                <p class="text-xs text-slate-500 mb-2">已自動整理為純文字格式，可直接複製貼上至 WhatsApp、電郵或文件：</p>
+                <textarea id="exportTextarea" readonly rows="14" class="w-full p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono text-slate-800 leading-relaxed focus:outline-none"></textarea>
+            </div>
+            <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+                <button onclick="closeModal('exportModal')" class="px-4 py-2.5 rounded-xl text-slate-600 hover:bg-slate-200 text-sm font-medium transition">關閉</button>
+                <button onclick="copyExportText()" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs transition">
+                    一鍵複製全文
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- 彈窗 5：確認重設 / 確認刪除對話框                          -->
+    <!-- ========================================================= -->
+    <div id="confirmDialogModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 no-print">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+            <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+            </div>
+            <div class="text-center">
+                <h3 id="confirmDialogTitle" class="text-lg font-bold text-slate-900">確認操作</h3>
+                <p id="confirmDialogMessage" class="text-sm text-slate-500 mt-1">確定要執行此操作嗎？</p>
+            </div>
+            <div class="flex gap-2.5 pt-2">
+                <button onclick="closeModal('confirmDialogModal')" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm transition">取消</button>
+                <button id="confirmDialogActionBtn" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm transition">確定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 輕量提示 Toast -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200 no-print">
+        <div id="toastMessage" class="px-4 py-2.5 rounded-full bg-slate-900/90 text-white text-sm font-medium shadow-lg backdrop-blur-xs">
+            提示訊息
+        </div>
+    </div>
+
+    <!-- 主程式邏輯（內建 Google Apps Script 雙向雲端同步） -->
+    <script>
+        // 預設已綁定你的專屬 Google Apps Script 網路應用程式網址
+        const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyAXyHWCD3wAubIOk_ge6eC4l_dGG8jfxjNx7Mnv_0QR-u9NAvEdwevyReuK1EUQ4s/exec";
+
+        // 量表題目資料（精準對應原問卷文字與色彩分組）
+        const OBSERVATION_ITEMS = [
+            { id: 1, text: "義工能主動開始自己負責的帶領環節。", group: "brown" },
+            { id: 2, text: "義工能按活動安排，持續完成自己負責的環節及收結。", group: "brown" },
+            { id: 3, text: "義工遇到困難時，能嘗試調整做法，或在需要時尋求協助。", group: "brown" },
+            { id: 4, text: "義工在獲得回饋後，願意再次嘗試相關帶領方法。", group: "brown" },
+            { id: 5, text: "義工能清晰講解活動流程及指示。", group: "green" },
+            { id: 6, text: "義工能運用與主題相關、容易理解的提問，引導長者分享。", group: "green" },
+            { id: 7, text: "義工能聆聽並回應長者的分享，讓對方有表達的空間。", group: "green" },
+            { id: 8, text: "義工能邀請不同成員參與，同時尊重其不分享的選擇。", group: "green" },
+            { id: 9, text: "義工能按長者的反應及需要，調整講解方式、活動節奏或參與安排。", group: "green" },
+            { id: 10, text: "義工能適當地運用培訓所學的技巧（上述未有提及的）請註明：", group: "green", hasNote: true }
+        ];
+
+        const SCORE_DESCRIPTIONS = {
+            "1": "1分：在有機會表現的情況下，仍未能做到",
+            "2": "2分：需要較多提示或協助才能做到",
+            "3": "3分：需要部分提示或協助才能做到",
+            "4": "4分：大致能自行做到，只需少量提示",
+            "5": "5分：能自行及適切地做到",
+            "N/A": "N/A：未有觀察機會／不適用"
+        };
+
+        const RATING_OPTIONS = ["1", "2", "3", "4", "5", "N/A"];
+        const STORAGE_DRAFT_KEY = "volunteer_obs_draft_gas_v1";
+        const STORAGE_RECORDS_KEY = "volunteer_obs_records_gas_v1";
+        const STORAGE_GAS_URL_KEY = "volunteer_obs_gas_url_v1";
+
+        // 全域狀態
+        let currentTab = "form";
+        let editingRecordId = null;
+        let allRecords = [];
+        let guideExpanded = true;
+        let formState = createEmptyFormState();
+
+        function createEmptyFormState() {
+            return {
+                volunteerName: "",
+                sessionNumber: "",
+                observationDate: getTodayDateString(),
+                ratings: {},
+                item10Note: "",
+                recordStrengths: "",
+                recordDifficulties: "",
+                recordTrainingFocus: ""
+            };
+        }
+
+        function getTodayDateString() {
+            const today = new Date();
+            const yyyy = today.getFullYear();
+            const mm = String(today.getMonth() + 1).padStart(2, "0");
+            const dd = String(today.getDate()).padStart(2, "0");
+            return `${yyyy}-${mm}-${dd}`;
+        }
+
+        function getActiveGasUrl() {
+            try {
+                const custom = localStorage.getItem(STORAGE_GAS_URL_KEY);
+                if (custom && custom.trim()) return custom.trim();
+            } catch (e) {}
+            return DEFAULT_GAS_URL;
+        }
+
+        // =========================================================
+        // 1. 初始化與 Google Sheets 自動同步
+        // =========================================================
+        async function initApp() {
+            loadLocalRecords();
+            loadDraft();
+            renderItems();
+            bindInputListeners();
+            syncUIWithState();
+            refreshBackendUI();
+
+            // 啟動時自動向 Google Sheets 拉取最新紀錄
+            await syncFromGoogleSheets(false);
+        }
+
+        function updateSyncBadge(status, text) {
+            const dot = document.getElementById("syncDot");
+            const label = document.getElementById("syncLabel");
+            label.textContent = text;
+
+            if (status === "synced") {
+                dot.className = "w-2 h-2 rounded-full bg-emerald-500 inline-block";
+            } else if (status === "syncing") {
+                dot.className = "w-2 h-2 rounded-full bg-amber-400 animate-ping inline-block";
+            } else {
+                dot.className = "w-2 h-2 rounded-full bg-rose-500 inline-block";
+            }
+        }
+
+        // 從 Google Sheets 讀取全部紀錄 (GET)
+        async function syncFromGoogleSheets(showNotify = true) {
+            const gasUrl = getActiveGasUrl();
+            if (!gasUrl) {
+                updateSyncBadge("offline", "尚未設定 Google Sheets 網址");
+                return;
+            }
+
+            const refreshBtn = document.getElementById("refreshCloudBtn");
+            if (refreshBtn) refreshBtn.disabled = true;
+            updateSyncBadge("syncing", "正在與 Google Sheets 同步...");
+
+            try {
+                const response = await fetch(gasUrl, {
+                    method: "GET",
+                    redirect: "follow"
+                });
+                const data = await response.json();
+
+                if (data && data.status === "success" && Array.isArray(data.records)) {
+                    // 將 Apps Script 回傳的格式轉換為前端統一結構
+                    const cloudRecords = data.records.map(r => ({
+                        id: String(r.id || ""),
+                        volunteerName: String(r.volunteerName || ""),
+                        sessionNumber: String(r.sessionNum || ""),
+                        observationDate: String(r.date || ""),
+                        averageScore: r.avgScore !== null && r.avgScore !== "" ? Number(r.avgScore) : null,
+                        ratings: {
+                            1: r.scores?.q1 || "",
+                            2: r.scores?.q2 || "",
+                            3: r.scores?.q3 || "",
+                            4: r.scores?.q4 || "",
+                            5: r.scores?.q5 || "",
+                            6: r.scores?.q6 || "",
+                            7: r.scores?.q7 || "",
+                            8: r.scores?.q8 || "",
+                            9: r.scores?.q9 || "",
+                            10: r.scores?.q10 || ""
+                        },
+                        item10Note: String(r.q10Note || ""),
+                        recordStrengths: String(r.strengths || ""),
+                        recordDifficulties: String(r.difficulties || ""),
+                        recordTrainingFocus: String(r.trainingFocus || ""),
+                        updatedAt: r.updatedAt || ""
+                    }));
+
+                    // 清理空字串的 ratings 鍵值
+                    cloudRecords.forEach(rec => {
+                        Object.keys(rec.ratings).forEach(k => {
+                            if (!rec.ratings[k]) delete rec.ratings[k];
+                        });
+                    });
+
+                    allRecords = cloudRecords;
+                    saveLocalRecords();
+                    refreshBackendUI();
+
+                    const nowStr = new Date().toLocaleTimeString("zh-HK", { hour: "2-digit", minute: "2-digit" });
+                    updateSyncBadge("synced", `☁️ 已同步至 Google Sheets (${nowStr})`);
+                    if (showNotify) showToast(`同步完成，共載入 ${allRecords.length} 筆雲端紀錄`);
+                } else {
+                    throw new Error(data?.message || "回傳格式異常");
+                }
+            } catch (err) {
+                console.warn("Google Sheets 讀取失敗：", err);
+                updateSyncBadge("offline", "⚠️ 離線模式（顯示本機快取紀錄）");
+                if (showNotify) showToast("雲端同步失敗，請檢查網路或 Apps Script 權限");
+            } finally {
+                if (refreshBtn) refreshBtn.disabled = false;
+            }
+        }
+
+        // 推送單筆新增/更新或刪除至 Google Sheets (POST)
+        async function pushActionToGoogleSheets(payloadObj) {
+            const gasUrl = getActiveGasUrl();
+            if (!gasUrl) return false;
+
+            updateSyncBadge("syncing", "⏳ 正在寫入 Google Sheets...");
+            try {
+                // 使用 text/plain;charset=utf-8 避免觸發瀏覽器 CORS OPTIONS 預檢請求
+                const response = await fetch(gasUrl, {
+                    method: "POST",
+                    redirect: "follow",
+                    headers: {
+                        "Content-Type": "text/plain;charset=utf-8"
+                    },
+                    body: JSON.stringify(payloadObj)
+                });
+                const resJson = await response.json();
+                if (resJson && resJson.status === "success") {
+                    const nowStr = new Date().toLocaleTimeString("zh-HK", { hour: "2-digit", minute: "2-digit" });
+                    updateSyncBadge("synced", `☁️ 已同步至 Google Sheets (${nowStr})`);
+                    return true;
+                } else {
+                    throw new Error(resJson?.message || "寫入失敗");
+                }
+            } catch (err) {
+                console.error("寫入 Google Sheets 失敗：", err);
+                updateSyncBadge("offline", "⚠️ 雲端寫入失敗，資料已保留於本機");
+                return false;
+            }
+        }
+
+        // =========================================================
+        // 2. 分頁切換（前台填寫 / 後台試算表總覽）
+        // =========================================================
+        function switchTab(tabName) {
+            currentTab = tabName;
+            const viewForm = document.getElementById("viewForm");
+            const viewBackend = document.getElementById("viewBackend");
+            const tabFormBtn = document.getElementById("tabFormBtn");
+            const tabBackendBtn = document.getElementById("tabBackendBtn");
+            const mobileBar = document.getElementById("mobileBottomBar");
+
+            if (tabName === "form") {
+                viewForm.classList.remove("hidden");
+                viewBackend.classList.add("hidden");
+                mobileBar.classList.remove("hidden");
+
+                tabFormBtn.className = "flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all bg-white text-teal-800 shadow-xs";
+                tabBackendBtn.className = "flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-all text-slate-600 hover:text-slate-900";
+            } else {
+                viewForm.classList.add("hidden");
+                viewBackend.classList.remove("hidden");
+                mobileBar.classList.add("hidden");
+
+                tabBackendBtn.className = "flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all bg-white text-teal-800 shadow-xs";
+                tabFormBtn.className = "flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-all text-slate-600 hover:text-slate-900";
+                refreshBackendUI();
+            }
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+
+        // =========================================================
+        // 3. 前台量表渲染與互動邏輯
+        // =========================================================
+        function renderItems() {
+            const container = document.getElementById("itemsContainer");
+            container.innerHTML = "";
+
+            OBSERVATION_ITEMS.forEach((item) => {
+                const isBrown = item.group === "brown";
+                const cardBg = isBrown 
+                    ? "bg-amber-50/45 border-amber-200/80" 
+                    : "bg-emerald-50/45 border-emerald-200/80";
+                const badgeStyle = isBrown
+                    ? "bg-amber-900/10 text-amber-900 border-amber-800/20"
+                    : "bg-emerald-900/10 text-emerald-900 border-emerald-800/20";
+
+                const card = document.createElement("div");
+                card.className = `rounded-2xl p-4 sm:p-5 border transition-all card-shadow ${cardBg}`;
+
+                const buttonsHtml = RATING_OPTIONS.map((opt) => `
+                    <button type="button" 
+                        data-item="${item.id}" 
+                        data-val="${opt}"
+                        onclick="selectRating(${item.id}, '${opt}')"
+                        class="rating-btn-${item.id} flex-1 sm:flex-none sm:min-w-[3.25rem] h-11 px-2.5 rounded-xl font-bold text-sm sm:text-base border transition-all select-none flex items-center justify-center bg-white border-slate-300 text-slate-700 hover:border-slate-400 active:scale-95">
+                        ${opt}
+                    </button>
+                `).join("");
+
+                const noteHtml = item.hasNote ? `
+                    <div class="mt-3">
+                        <input type="text" id="item10Note" placeholder="請在此註明觀察到的其他培訓技巧..."
+                            class="w-full px-3.5 py-2 rounded-xl border border-emerald-300/90 bg-white focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-none text-sm sm:text-base transition">
+                    </div>
+                ` : "";
+
+                card.innerHTML = `
+                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+                        <div class="flex-1">
+                            <div class="flex items-start gap-2.5">
+                                <span class="inline-flex items-center justify-center px-2 py-0.5 rounded-lg text-xs font-bold border shrink-0 mt-0.5 ${badgeStyle}">
+                                    ${item.id}
+                                </span>
+                                <div class="flex-1">
+                                    <p class="text-base font-medium text-slate-900 leading-snug">${item.text}</p>
+                                    ${noteHtml}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-col items-stretch lg:items-end gap-1.5 shrink-0">
+                            <div class="flex items-center gap-1.5 sm:gap-2">
+                                ${buttonsHtml}
+                            </div>
+                            <p id="desc-${item.id}" class="text-xs font-medium text-slate-400 min-h-[1rem] text-right">
+                                尚未評分
+                            </p>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        function selectRating(itemId, value) {
+            if (formState.ratings[itemId] === value) {
+                delete formState.ratings[itemId];
+            } else {
+                formState.ratings[itemId] = value;
+            }
+            updateRatingUI(itemId);
+            updateSummaryStats();
+            saveDraft();
+        }
+
+        function updateRatingUI(itemId) {
+            const selected = formState.ratings[itemId];
+            const item = OBSERVATION_ITEMS.find(i => i.id === itemId);
+            const isBrown = item.group === "brown";
+            const buttons = document.querySelectorAll(`.rating-btn-${itemId}`);
+            const descEl = document.getElementById(`desc-${itemId}`);
+
+            buttons.forEach(btn => {
+                const val = btn.getAttribute("data-val");
+                btn.className = `rating-btn-${itemId} flex-1 sm:flex-none sm:min-w-[3.25rem] h-11 px-2.5 rounded-xl font-bold text-sm sm:text-base border transition-all select-none flex items-center justify-center active:scale-95`;
+
+                if (val === selected) {
+                    if (val === "N/A") {
+                        btn.classList.add("bg-slate-700", "border-slate-700", "text-white", "shadow-xs");
+                    } else if (isBrown) {
+                        btn.classList.add("bg-amber-800", "border-amber-800", "text-white", "shadow-xs");
+                    } else {
+                        btn.classList.add("bg-teal-700", "border-teal-700", "text-white", "shadow-xs");
+                    }
+                } else {
+                    btn.classList.add("bg-white", "border-slate-300", "text-slate-700", "hover:border-slate-400");
+                }
+            });
+
+            if (selected) {
+                descEl.textContent = SCORE_DESCRIPTIONS[selected];
+                descEl.className = selected === "N/A" 
+                    ? "text-xs font-semibold text-slate-600 min-h-[1rem] text-right"
+                    : (isBrown ? "text-xs font-semibold text-amber-900 min-h-[1rem] text-right" : "text-xs font-semibold text-teal-800 min-h-[1rem] text-right");
+            } else {
+                descEl.textContent = "尚未評分";
+                descEl.className = "text-xs font-medium text-slate-400 min-h-[1rem] text-right";
+            }
+        }
+
+        function calculateAverageFromRatings(ratingsObj) {
+            if (!ratingsObj) return null;
+            let sum = 0;
+            let count = 0;
+            Object.values(ratingsObj).forEach(v => {
+                if (v !== "N/A" && v !== "" && v !== undefined) {
+                    const num = parseFloat(v);
+                    if (!isNaN(num)) {
+                        sum += num;
+                        count++;
+                    }
+                }
+            });
+            return count > 0 ? Number((sum / count).toFixed(2)) : null;
+        }
+
+        function updateSummaryStats() {
+            const values = Object.values(formState.ratings);
+            const ratedTotal = values.length;
+            const naTotal = values.filter(v => v === "N/A").length;
+            const avg = calculateAverageFromRatings(formState.ratings);
+            const avgText = avg !== null ? avg.toFixed(2) : "--";
+
+            document.getElementById("ratedProgress").textContent = `${ratedTotal} / 10`;
+            document.getElementById("naCount").textContent = naTotal;
+            document.getElementById("averageScore").textContent = avgText;
+
+            document.getElementById("mobileProgress").textContent = `${ratedTotal}/10`;
+            document.getElementById("mobileAvg").textContent = avgText;
+        }
+
+        function bindInputListeners() {
+            const fields = [
+                { id: "volunteerName", key: "volunteerName" },
+                { id: "sessionNumber", key: "sessionNumber" },
+                { id: "observationDate", key: "observationDate" },
+                { id: "item10Note", key: "item10Note" },
+                { id: "recordStrengths", key: "recordStrengths" },
+                { id: "recordDifficulties", key: "recordDifficulties" },
+                { id: "recordTrainingFocus", key: "recordTrainingFocus" }
+            ];
+
+            fields.forEach(({ id, key }) => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.addEventListener("input", (e) => {
+                        formState[key] = e.target.value;
+                        saveDraft();
+                    });
+                }
+            });
+        }
+
+        function syncUIWithState() {
+            document.getElementById("volunteerName").value = formState.volunteerName || "";
+            document.getElementById("sessionNumber").value = formState.sessionNumber || "";
+            document.getElementById("observationDate").value = formState.observationDate || getTodayDateString();
+
+            const item10El = document.getElementById("item10Note");
+            if (item10El) item10El.value = formState.item10Note || "";
+
+            document.getElementById("recordStrengths").value = formState.recordStrengths || "";
+            document.getElementById("recordDifficulties").value = formState.recordDifficulties || "";
+            document.getElementById("recordTrainingFocus").value = formState.recordTrainingFocus || "";
+
+            OBSERVATION_ITEMS.forEach(item => updateRatingUI(item.id));
+            updateSummaryStats();
+            updateEditModeUI();
+        }
+
+        function updateEditModeUI() {
+            const banner = document.getElementById("editModeBanner");
+            const badge = document.getElementById("editingBadge");
+            const btnLabel = document.getElementById("submitBtnLabel");
+
+            if (editingRecordId) {
+                banner.classList.remove("hidden");
+                badge.classList.remove("hidden");
+                const name = formState.volunteerName.trim() || "未命名義工";
+                const session = formState.sessionNumber ? `（第 ${formState.sessionNumber} 次）` : "";
+                document.getElementById("editModeTargetText").textContent = `${name} ${session}`;
+                btnLabel.textContent = "更新並同步至 Google Sheets";
+            } else {
+                banner.classList.add("hidden");
+                badge.classList.add("hidden");
+                btnLabel.textContent = "儲存並同步至 Google Sheets";
+            }
+        }
+
+        function cancelEditMode() {
+            editingRecordId = null;
+            formState = createEmptyFormState();
+            syncUIWithState();
+            saveDraft();
+            showToast("已切換回新增觀察表單模式");
+        }
+
+        function toggleGuide() {
+            guideExpanded = !guideExpanded;
+            const content = document.getElementById("guideContent");
+            const text = document.getElementById("guideToggleText");
+            if (guideExpanded) {
+                content.classList.remove("hidden");
+                text.innerHTML = `收起 <svg class="w-4 h-4 transform rotate-180 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>`;
+            } else {
+                content.classList.add("hidden");
+                text.innerHTML = `展開 <svg class="w-4 h-4 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>`;
+            }
+        }
+
+        // =========================================================
+        // 4. 儲存並送出至 Google Sheets 與本地後台
+        // =========================================================
+        async function submitObservationRecord() {
+            const name = formState.volunteerName.trim();
+            if (!name) {
+                showToast("請先填寫「義工姓名」再送出！");
+                document.getElementById("volunteerName").focus();
+                return;
+            }
+
+            const submitBtn = document.getElementById("submitRecordBtn");
+            submitBtn.disabled = true;
+
+            const recordId = editingRecordId || `obs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            const avgScore = calculateAverageFromRatings(formState.ratings);
+            const nowFormatted = new Date().toLocaleString("zh-HK", { hour12: false });
+
+            // 本地與前端渲染使用的物件格式
+            const localRecord = {
+                id: recordId,
+                volunteerName: name,
+                sessionNumber: formState.sessionNumber ? String(formState.sessionNumber).trim() : "",
+                observationDate: formState.observationDate || getTodayDateString(),
+                ratings: { ...formState.ratings },
+                item10Note: formState.item10Note.trim(),
+                recordStrengths: formState.recordStrengths.trim(),
+                recordDifficulties: formState.recordDifficulties.trim(),
+                recordTrainingFocus: formState.recordTrainingFocus.trim(),
+                averageScore: avgScore,
+                updatedAt: nowFormatted
+            };
+
+            // 更新本地陣列並儲存
+            const existingIdx = allRecords.findIndex(r => r.id === recordId);
+            if (existingIdx >= 0) {
+                allRecords[existingIdx] = localRecord;
+            } else {
+                allRecords.unshift(localRecord);
+            }
+            saveLocalRecords();
+            refreshBackendUI();
+
+            // 準備傳送給 Google Apps Script doPost 的資料結構
+            const gasPayload = {
+                action: "upsert",
+                record: {
+                    id: recordId,
+                    updatedAt: nowFormatted,
+                    volunteerName: localRecord.volunteerName,
+                    sessionNum: localRecord.sessionNumber,
+                    date: localRecord.observationDate,
+                    avgScore: avgScore,
+                    scores: {
+                        q1: localRecord.ratings[1] || "",
+                        q2: localRecord.ratings[2] || "",
+                        q3: localRecord.ratings[3] || "",
+                        q4: localRecord.ratings[4] || "",
+                        q5: localRecord.ratings[5] || "",
+                        q6: localRecord.ratings[6] || "",
+                        q7: localRecord.ratings[7] || "",
+                        q8: localRecord.ratings[8] || "",
+                        q9: localRecord.ratings[9] || "",
+                        q10: localRecord.ratings[10] || ""
+                    },
+                    q10Note: localRecord.item10Note,
+                    strengths: localRecord.recordStrengths,
+                    difficulties: localRecord.recordDifficulties,
+                    trainingFocus: localRecord.recordTrainingFocus
+                }
+            };
+
+            const cloudSuccess = await pushActionToGoogleSheets(gasPayload);
+            submitBtn.disabled = false;
+
+            const actionLabel = editingRecordId ? "更新" : "儲存";
+            const sessionLabel = localRecord.sessionNumber ? `（第 ${localRecord.sessionNumber} 次實習）` : "";
+            const syncMsg = cloudSuccess
+                ? "資料已即時同步寫入你的 Google Sheets 試算表！"
+                : "資料已先儲存於本機後台，待網路恢復後可重新整理同步。";
+
+            document.getElementById("submitSuccessSummary").textContent = `義工「${name}」${sessionLabel}的觀察評估已${actionLabel}。${syncMsg}`;
+
+            editingRecordId = null;
+            try { localStorage.removeItem(STORAGE_DRAFT_KEY); } catch (e) {}
+            openModal("submitSuccessModal");
+        }
+
+        function startNextObservation() {
+            closeModal("submitSuccessModal");
+            formState = createEmptyFormState();
+            syncUIWithState();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            showToast("已準備好新的空白觀察量表");
+        }
+
+        function goToBackendAfterSubmit() {
+            closeModal("submitSuccessModal");
+            formState = createEmptyFormState();
+            syncUIWithState();
+            switchTab("backend");
+        }
+
+        // =========================================================
+        // 5. 後台試算表總覽、篩選、詳情檢視與匯出 CSV
+        // =========================================================
+        function refreshBackendUI() {
+            document.getElementById("totalRecordsBadge").textContent = allRecords.length;
+            populateSessionFilterOptions();
+            renderBackendTable();
+        }
+
+        function populateSessionFilterOptions() {
+            const select = document.getElementById("filterSessionSelect");
+            const currentVal = select.value;
+            const sessions = new Set();
+            allRecords.forEach(r => {
+                if (r.sessionNumber) sessions.add(String(r.sessionNumber));
+            });
+
+            const sortedSessions = Array.from(sessions).sort((a, b) => Number(a) - Number(b));
+            select.innerHTML = `<option value="">全部實習次數</option>` + 
+                sortedSessions.map(s => `<option value="${escapeHtml(s)}">第 ${escapeHtml(s)} 次實習</option>`).join("");
+            
+            if (sortedSessions.includes(currentVal)) {
+                select.value = currentVal;
+            }
+        }
+
+        function clearBackendFilters() {
+            document.getElementById("filterNameInput").value = "";
+            document.getElementById("filterSessionSelect").value = "";
+            renderBackendTable();
+        }
+
+        function getFilteredRecords() {
+            const nameQuery = (document.getElementById("filterNameInput")?.value || "").trim().toLowerCase();
+            const sessionFilter = document.getElementById("filterSessionSelect")?.value || "";
+
+            return allRecords.filter(rec => {
+                const matchName = !nameQuery || (rec.volunteerName || "").toLowerCase().includes(nameQuery);
+                const matchSession = !sessionFilter || String(rec.sessionNumber || "") === sessionFilter;
+                return matchName && matchSession;
+            });
+        }
+
+        function renderBackendTable() {
+            const tbody = document.getElementById("spreadsheetBody");
+            const emptyState = document.getElementById("backendEmptyState");
+            const filtered = getFilteredRecords();
+
+            document.getElementById("statTotalCount").innerHTML = `${allRecords.length} <span class="text-sm font-normal text-slate-500">筆</span>`;
+            const uniqueVolunteers = new Set(allRecords.map(r => (r.volunteerName || "").trim()).filter(Boolean));
+            document.getElementById("statUniqueVolunteers").innerHTML = `${uniqueVolunteers.size} <span class="text-sm font-normal text-slate-500">位</span>`;
+
+            let avgSum = 0;
+            let avgCount = 0;
+            filtered.forEach(r => {
+                const avg = r.averageScore !== undefined && r.averageScore !== null ? r.averageScore : calculateAverageFromRatings(r.ratings);
+                if (avg !== null && !isNaN(avg)) {
+                    avgSum += Number(avg);
+                    avgCount++;
+                }
+            });
+            const overallAvgText = avgCount > 0 ? (avgSum / avgCount).toFixed(2) : "--";
+            document.getElementById("statOverallAvg").innerHTML = `${overallAvgText} <span class="text-sm font-normal text-slate-500">/ 5.00</span>`;
+            document.getElementById("filteredCountLabel").textContent = `顯示 ${filtered.length} / ${allRecords.length} 筆`;
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = "";
+                emptyState.classList.remove("hidden");
+                return;
+            }
+
+            emptyState.classList.add("hidden");
+
+            tbody.innerHTML = filtered.map(rec => {
+                const avg = rec.averageScore !== undefined && rec.averageScore !== null ? rec.averageScore : calculateAverageFromRatings(rec.ratings);
+                const avgDisplay = avg !== null ? Number(avg).toFixed(2) : "--";
+                const sessionDisplay = rec.sessionNumber ? `第 ${rec.sessionNumber} 次` : "-";
+
+                const scoreCells = OBSERVATION_ITEMS.map((item, idx) => {
+                    const val = rec.ratings ? rec.ratings[item.id] : "";
+                    const borderClass = (idx === 3 || idx === 9) ? "border-r border-slate-300" : "border-r border-slate-200";
+                    return `<td class="px-2 py-2.5 text-center ${borderClass}">${renderScoreBadge(val)}</td>`;
+                }).join("");
+
+                return `
+                    <tr onclick="openDetailModal('${rec.id}')" class="hover:bg-teal-50/40 transition-colors cursor-pointer group">
+                        <td onclick="event.stopPropagation()" class="sticky-col-1 bg-white group-hover:bg-teal-50/90 px-2.5 py-2.5 border-r border-slate-200">
+                            <div class="flex items-center gap-1">
+                                <button type="button" onclick="openDetailModal('${rec.id}')" title="檢視詳情" class="p-1.5 rounded-lg text-teal-700 hover:bg-teal-100 transition">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+                                </button>
+                                <button type="button" onclick="editRecordFromBackend('${rec.id}')" title="編輯修改" class="p-1.5 rounded-lg text-amber-700 hover:bg-amber-100 transition">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                                </button>
+                                <button type="button" onclick="confirmDeleteRecord('${rec.id}')" title="刪除紀錄" class="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 transition">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                </button>
+                            </div>
+                        </td>
+                        <td class="sticky-col-2 bg-white group-hover:bg-teal-50/90 px-3.5 py-2.5 font-bold text-slate-900 border-r border-slate-300 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">
+                            ${escapeHtml(rec.volunteerName || "未命名")}
+                        </td>
+                        <td class="px-3 py-2.5 text-center border-r border-slate-200">
+                            <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">${escapeHtml(sessionDisplay)}</span>
+                        </td>
+                        <td class="px-3.5 py-2.5 text-slate-600 border-r border-slate-200 font-mono text-xs">
+                            ${escapeHtml(rec.observationDate || "-")}
+                        </td>
+                        <td class="px-3 py-2.5 text-center border-r border-slate-300 bg-teal-50/40 font-bold text-teal-900">
+                            ${avgDisplay}
+                        </td>
+                        ${scoreCells}
+                        <td class="px-3.5 py-2.5 border-r border-slate-200 max-w-[200px] truncate text-slate-700" title="${escapeHtml(rec.item10Note || "")}">
+                            ${escapeHtml(rec.item10Note || "-")}
+                        </td>
+                        <td class="px-3.5 py-2.5 border-r border-slate-200 max-w-[240px] truncate text-slate-700" title="${escapeHtml(rec.recordStrengths || "")}">
+                            ${escapeHtml(rec.recordStrengths || "-")}
+                        </td>
+                        <td class="px-3.5 py-2.5 border-r border-slate-200 max-w-[240px] truncate text-slate-700" title="${escapeHtml(rec.recordDifficulties || "")}">
+                            ${escapeHtml(rec.recordDifficulties || "-")}
+                        </td>
+                        <td class="px-3.5 py-2.5 max-w-[240px] truncate text-slate-700" title="${escapeHtml(rec.recordTrainingFocus || "")}">
+                            ${escapeHtml(rec.recordTrainingFocus || "-")}
+                        </td>
+                    </tr>
+                `;
+            }).join("");
+        }
+
+        function renderScoreBadge(val) {
+            if (!val) return `<span class="text-slate-300 text-xs">-</span>`;
+            const styles = {
+                "1": "bg-rose-100 text-rose-800 border-rose-200",
+                "2": "bg-orange-100 text-orange-800 border-orange-200",
+                "3": "bg-amber-100 text-amber-800 border-amber-200",
+                "4": "bg-teal-100 text-teal-800 border-teal-200",
+                "5": "bg-emerald-100 text-emerald-800 border-emerald-200",
+                "N/A": "bg-slate-200 text-slate-700 border-slate-300"
+            };
+            const cls = styles[val] || "bg-slate-100 text-slate-700 border-slate-200";
+            return `<span class="inline-flex items-center justify-center min-w-[2.1rem] px-1.5 py-0.5 rounded-md text-xs font-bold border ${cls}">${escapeHtml(val)}</span>`;
+        }
+
+        function openDetailModal(recordId) {
+            const rec = allRecords.find(r => r.id === recordId);
+            if (!rec) return;
+
+            const avg = rec.averageScore !== undefined && rec.averageScore !== null ? rec.averageScore : calculateAverageFromRatings(rec.ratings);
+            const avgText = avg !== null ? `${Number(avg).toFixed(2)} 分` : "尚未計算";
+            const sessionText = rec.sessionNumber ? `第 ${rec.sessionNumber} 次實習` : "未填寫次數";
+
+            document.getElementById("detailModalTitle").textContent = `${rec.volunteerName || "未命名義工"} — 觀察評估詳情`;
+            document.getElementById("detailModalMeta").textContent = `${sessionText} ｜ 日期：${rec.observationDate || "-"} ｜ 平均分數：${avgText}`;
+
+            const itemsHtml = OBSERVATION_ITEMS.map(item => {
+                const score = (rec.ratings && rec.ratings[item.id]) ? rec.ratings[item.id] : "未評分";
+                const noteText = (item.hasNote && rec.item10Note) ? `<div class="mt-1 text-xs text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">註明：${escapeHtml(rec.item10Note)}</div>` : "";
+                return `
+                    <div class="flex items-start justify-between gap-3 py-2 border-b border-slate-100 last:border-0">
+                        <div class="flex-1">
+                            <span class="font-bold text-slate-500 mr-1">${item.id}.</span>
+                            <span class="text-slate-800">${escapeHtml(item.text)}</span>
+                            ${noteText}
+                        </div>
+                        <div class="shrink-0 pt-0.5">${renderScoreBadge(score === "未評分" ? "" : score)}</div>
+                    </div>
+                `;
+            }).join("");
+
+            document.getElementById("detailModalBody").innerHTML = `
+                <div class="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
+                    <h4 class="font-bold text-slate-800 mb-2">各項觀察指標評分</h4>
+                    <div>${itemsHtml}</div>
+                </div>
+
+                <div class="space-y-3">
+                    <div class="bg-emerald-50/50 rounded-xl p-3.5 border border-emerald-200/70">
+                        <h5 class="font-bold text-emerald-950 text-xs mb-1">已觀察到的強項及有效做法：</h5>
+                        <p class="text-slate-800 whitespace-pre-line leading-relaxed">${escapeHtml(rec.recordStrengths || "（無填寫）")}</p>
+                    </div>
+                    <div class="bg-amber-50/50 rounded-xl p-3.5 border border-amber-200/70">
+                        <h5 class="font-bold text-amber-950 text-xs mb-1">需要跟進的困難及支援：</h5>
+                        <p class="text-slate-800 whitespace-pre-line leading-relaxed">${escapeHtml(rec.recordDifficulties || "（無填寫）")}</p>
+                    </div>
+                    <div class="bg-teal-50/50 rounded-xl p-3.5 border border-teal-200/70">
+                        <h5 class="font-bold text-teal-950 text-xs mb-1">可帶回回流培訓討論或練習的重點：</h5>
+                        <p class="text-slate-800 whitespace-pre-line leading-relaxed">${escapeHtml(rec.recordTrainingFocus || "（無填寫）")}</p>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById("detailEditBtn").onclick = () => {
+                closeModal("detailModal");
+                editRecordFromBackend(recordId);
+            };
+
+            document.getElementById("detailCopyBtn").onclick = () => {
+                const text = formatRecordToText(rec);
+                copyStringToClipboard(text);
+            };
+
+            openModal("detailModal");
+        }
+
+        function editRecordFromBackend(recordId) {
+            const rec = allRecords.find(r => r.id === recordId);
+            if (!rec) return;
+
+            editingRecordId = rec.id;
+            formState = {
+                volunteerName: rec.volunteerName || "",
+                sessionNumber: rec.sessionNumber || "",
+                observationDate: rec.observationDate || getTodayDateString(),
+                ratings: { ...(rec.ratings || {}) },
+                item10Note: rec.item10Note || "",
+                recordStrengths: rec.recordStrengths || "",
+                recordDifficulties: rec.recordDifficulties || "",
+                recordTrainingFocus: rec.recordTrainingFocus || ""
+            };
+
+            syncUIWithState();
+            switchTab("form");
+            showToast(`已載入「${rec.volunteerName}」的紀錄供修改`);
+        }
+
+        function confirmDeleteRecord(recordId) {
+            const rec = allRecords.find(r => r.id === recordId);
+            if (!rec) return;
+
+            document.getElementById("confirmDialogTitle").textContent = "確定刪除此筆觀察紀錄？";
+            document.getElementById("confirmDialogMessage").textContent = `即將刪除義工「${rec.volunteerName}」於 ${rec.observationDate} 的觀察紀錄（Google Sheets 內對應的一列亦會同步移除）。`;
+            document.getElementById("confirmDialogActionBtn").onclick = async () => {
+                closeModal("confirmDialogModal");
+                await executeDeleteRecord(recordId);
+            };
+            openModal("confirmDialogModal");
+        }
+
+        async function executeDeleteRecord(recordId) {
+            allRecords = allRecords.filter(r => r.id !== recordId);
+            saveLocalRecords();
+            refreshBackendUI();
+
+            const ok = await pushActionToGoogleSheets({ action: "delete", id: recordId });
+            showToast(ok ? "已從後台及 Google Sheets 刪除紀錄" : "已從本機刪除（雲端同步稍後重試）");
+        }
+
+        function exportToCSV() {
+            const targetRecords = getFilteredRecords();
+            if (targetRecords.length === 0) {
+                showToast("目前沒有可匯出的紀錄");
+                return;
+            }
+
+            const headers = [
+                "日期",
+                "義工姓名",
+                "實習次數",
+                "平均分(排除N/A)",
+                "1.主動開始帶領環節",
+                "2.持續完成環節及收結",
+                "3.遇困難調整或尋求協助",
+                "4.獲回饋後願意再嘗試",
+                "5.清晰講解流程及指示",
+                "6.運用相關易懂提問引導分享",
+                "7.聆聽並回應長者分享",
+                "8.邀請不同成員同時尊重不分享",
+                "9.按長者反應調整講解節奏",
+                "10.適當運用培訓所學技巧",
+                "第10題培訓技巧註明",
+                "已觀察到的強項及有效做法",
+                "需要跟進的困難及支援",
+                "可帶回回流培訓討論或練習的重點"
+            ];
+
+            const rows = targetRecords.map(rec => {
+                const avg = rec.averageScore !== undefined && rec.averageScore !== null ? rec.averageScore : calculateAverageFromRatings(rec.ratings);
+                const avgStr = avg !== null ? Number(avg).toFixed(2) : "";
+                const scores = OBSERVATION_ITEMS.map(item => (rec.ratings && rec.ratings[item.id]) ? rec.ratings[item.id] : "");
+
+                return [
+                    rec.observationDate || "",
+                    rec.volunteerName || "",
+                    rec.sessionNumber ? `第${rec.sessionNumber}次` : "",
+                    avgStr,
+                    ...scores,
+                    rec.item10Note || "",
+                    rec.recordStrengths || "",
+                    rec.recordDifficulties || "",
+                    rec.recordTrainingFocus || ""
+                ];
+            });
+
+            const csvContent = "\uFEFF" + [headers, ...rows]
+                .map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+                .join("\r\n");
+
+            const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `工作員觀察量表總表_${getTodayDateString()}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            showToast(`已成功匯出 ${targetRecords.length} 筆紀錄至 CSV 試算表！`);
+        }
+
+        // =========================================================
+        // 6. 雲端設定 Modal 操作
+        // =========================================================
+        function openCloudSettingsModal() {
+            document.getElementById("gasUrlInput").value = getActiveGasUrl();
+            openModal("cloudSettingsModal");
+        }
+
+        function resetGasUrlToDefault() {
+            document.getElementById("gasUrlInput").value = DEFAULT_GAS_URL;
+            showToast("已填入預設綁定網址");
+        }
+
+        async function saveGasUrlSettings() {
+            const val = document.getElementById("gasUrlInput").value.trim();
+            if (!val) {
+                showToast("請輸入有效的 Google Apps Script 網址");
+                return;
+            }
+            try {
+                localStorage.setItem(STORAGE_GAS_URL_KEY, val);
+            } catch (e) {}
+            closeModal("cloudSettingsModal");
+            await syncFromGoogleSheets(true);
+        }
+
+        // =========================================================
+        // 7. 輔助工具函式（純文字報告、本地儲存、Modal 控制）
+        // =========================================================
+        function formatRecordToText(dataObj) {
+            const name = (dataObj.volunteerName || "").trim() || "（未填寫）";
+            const session = dataObj.sessionNumber ? `第 ${dataObj.sessionNumber} 次` : "（未填寫）";
+            const date = dataObj.observationDate || "（未填寫）";
+            const avg = calculateAverageFromRatings(dataObj.ratings);
+            const avgStr = avg !== null ? `${avg.toFixed(2)} 分` : "--";
+
+            let lines = [
+                "【工作員觀察量表】",
+                `義工姓名：${name}`,
+                `實習次數：${session}`,
+                `日期：${date}`,
+                `平均分數（排除 N/A）：${avgStr}`,
+                "----------------------------------------",
+                "【觀察項目評分】"
+            ];
+
+            OBSERVATION_ITEMS.forEach(item => {
+                const score = (dataObj.ratings && dataObj.ratings[item.id]) ? dataObj.ratings[item.id] : "未評分";
+                let title = `${item.id}. ${item.text}`;
+                if (item.hasNote && dataObj.item10Note) {
+                    title += ` ${dataObj.item10Note}`;
+                }
+                lines.push(`${title} -> [${score}]`);
+            });
+
+            lines.push("----------------------------------------");
+            lines.push("【工作員綜合記錄】");
+            lines.push("1. 已觀察到的強項及有效做法：");
+            lines.push((dataObj.recordStrengths || "").trim() || "（無）");
+            lines.push("");
+            lines.push("2. 需要跟進的困難及支援：");
+            lines.push((dataObj.recordDifficulties || "").trim() || "（無）");
+            lines.push("");
+            lines.push("3. 可帶回回流培訓討論或練習的重點：");
+            lines.push((dataObj.recordTrainingFocus || "").trim() || "（無）");
+
+            return lines.join("\n");
+        }
+
+        function openExportTextModal() {
+            document.getElementById("exportTextarea").value = formatRecordToText(formState);
+            openModal("exportModal");
+        }
+
+        function copyExportText() {
+            const textarea = document.getElementById("exportTextarea");
+            textarea.select();
+            textarea.setSelectionRange(0, 99999);
+            try {
+                document.execCommand("copy");
+                showToast("已複製文字報告！可直接貼上分享");
+            } catch (e) {
+                showToast("複製失敗，請手動全選複製");
+            }
+        }
+
+        function copyStringToClipboard(str) {
+            const temp = document.createElement("textarea");
+            temp.value = str;
+            document.body.appendChild(temp);
+            temp.select();
+            try {
+                document.execCommand("copy");
+                showToast("已複製完整觀察報告！");
+            } catch (e) {
+                showToast("複製失敗");
+            }
+            document.body.removeChild(temp);
+        }
+
+        function confirmReset() {
+            document.getElementById("confirmDialogTitle").textContent = "確定要清空目前表單嗎？";
+            document.getElementById("confirmDialogMessage").textContent = "此操作會清除目前畫面上的所有評分與文字內容（已送出至 Google Sheets 的紀錄不會受影響）。";
+            document.getElementById("confirmDialogActionBtn").onclick = () => {
+                editingRecordId = null;
+                formState = createEmptyFormState();
+                syncUIWithState();
+                saveDraft();
+                closeModal("confirmDialogModal");
+                showToast("表單已清空，可開始新的觀察");
+            };
+            openModal("confirmDialogModal");
+        }
+
+        function saveDraft() {
+            try {
+                localStorage.setItem(STORAGE_DRAFT_KEY, JSON.stringify(formState));
+            } catch (e) {}
+        }
+
+        function loadDraft() {
+            try {
+                const saved = localStorage.getItem(STORAGE_DRAFT_KEY);
+                if (saved) {
+                    formState = { ...formState, ...JSON.parse(saved) };
+                }
+            } catch (e) {}
+        }
+
+        function saveLocalRecords() {
+            try {
+                localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(allRecords));
+            } catch (e) {}
+        }
+
+        function loadLocalRecords() {
+            try {
+                const saved = localStorage.getItem(STORAGE_RECORDS_KEY);
+                if (saved) {
+                    allRecords = JSON.parse(saved) || [];
+                }
+            } catch (e) {
+                allRecords = [];
+            }
+        }
+
+        function openModal(id) {
+            const el = document.getElementById(id);
+            el.classList.remove("hidden");
+            el.classList.add("flex");
+        }
+
+        function closeModal(id) {
+            const el = document.getElementById(id);
+            el.classList.add("hidden");
+            el.classList.remove("flex");
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const toast = document.getElementById("toast");
+            document.getElementById("toastMessage").textContent = msg;
+            toast.classList.remove("opacity-0");
+            toast.classList.add("opacity-100");
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.remove("opacity-100");
+                toast.classList.add("opacity-0");
+            }, 2600);
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        window.addEventListener("DOMContentLoaded", initApp);
+    </script>
+</body>
+</html>
